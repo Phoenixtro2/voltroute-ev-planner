@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="108"
+                android:endY="108"
+                android:startX="0"
+                android:startY="0"
+                android:type="linear">
+                <item android:color="#FF0B3D38" android:offset="0.0" />
+                <item android:color="#FF0E5A4F" android:offset="0.55" />
+                <item android:color="#FF072B2E" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Subtle topographic route arc rings -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M-8,84 C20,66 42,96 72,76 C90,64 102,42 116,32"
+        android:strokeWidth="2.5"
+        android:strokeColor="#2846E6B8" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M-8,30 C18,44 36,16 66,30 C86,39 98,22 116,14"
+        android:strokeWidth="2"
+        android:strokeColor="#1E5AECC2" />
+</vector>
