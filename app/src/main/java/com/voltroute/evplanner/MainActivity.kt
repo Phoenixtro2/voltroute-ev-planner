@@ -23,13 +23,17 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.lifecycle.lifecycleScope
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
+import com.voltroute.evplanner.core.data.sync.GoogleSignInHelper
+import com.voltroute.evplanner.core.data.update.ApkUpdateDownloader
 import com.voltroute.evplanner.ui.VoltRouteApp
 import com.voltroute.evplanner.ui.handoff.MapsHandoffHelper
 import com.voltroute.evplanner.ui.handoff.TripPdfPrinter
 import com.voltroute.evplanner.ui.state.EvTripViewModel
 import com.voltroute.evplanner.ui.theme.VoltRouteTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -42,6 +46,10 @@ class MainActivity : ComponentActivity() {
             preferencesRepository = container.preferencesRepository,
             routingRepository = container.routingRepository,
             chargerRepository = container.chargerRepository,
+            geocodingRepository = container.geocodingRepository,
+            verifiedLocationDao = container.verifiedLocationDao,
+            tripSyncRepository = container.tripSyncRepository,
+            updateCheckerRepository = container.updateCheckerRepository,
             stopSchedulerEngine = container.stopSchedulerEngine,
             chargeCurveEngine = container.chargeCurveEngine,
             rangeDeratingEngine = container.rangeDeratingEngine
@@ -52,10 +60,13 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri: Uri? ->
         if (uri != null) {
-            val payload = viewModel.exportTripSnapshotJson() ?: return@registerForActivityResult
-            runCatching {
-                contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(payload.toByteArray(Charsets.UTF_8))
+            lifecycleScope.launch {
+                val payload = viewModel.exportTripHistoryBackupJson() ?: return@launch
+                runCatching {
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(payload.toByteArray(Charsets.UTF_8))
+                    }
+                    viewModel.setStatusFeedback("Exported Trip History backup JSON")
                 }
             }
         }
@@ -69,6 +80,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        (application as? VoltRouteApplication)?.container?.tripSyncRepository?.startForegroundListener()
+    }
+
+    override fun onStop() {
+        (application as? VoltRouteApplication)?.container?.tripSyncRepository?.stopForegroundListener()
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -77,7 +98,6 @@ class MainActivity : ComponentActivity() {
         }
         super.onCreate(savedInstanceState)
 
-        // Guard initial ACTION_VIEW import with savedInstanceState == null so recreate() never re-imports
         if (savedInstanceState == null) {
             handleIncomingIntent(intent)
         }
@@ -89,7 +109,6 @@ class MainActivity : ComponentActivity() {
             VoltRouteTheme {
                 val uiState by viewModel.uiState.collectAsState()
 
-                // Collect FoldingFeature for tabletop/book hinge postures
                 val foldingFeature by produceState<FoldingFeature?>(initialValue = null, this@MainActivity) {
                     WindowInfoTracker.getOrCreate(this@MainActivity)
                         .windowLayoutInfo(this@MainActivity)
@@ -98,7 +117,6 @@ class MainActivity : ComponentActivity() {
                         }
                 }
 
-                // Live ConnectivityManager online/offline status badge
                 DisposableEffect(this@MainActivity) {
                     val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
                     val callback = object : ConnectivityManager.NetworkCallback() {
@@ -133,15 +151,48 @@ class MainActivity : ComponentActivity() {
                     onToggleNacsAdapter = viewModel::toggleNacsAdapter,
                     onOriginChange = viewModel::updateOrigin,
                     onDestinationChange = viewModel::updateDestination,
+                    onSearchVerify = viewModel::openVerificationForSearch,
+                    onSuggestionTapped = viewModel::onSuggestionTapped,
+                    onConfirmVerifiedLocation = viewModel::confirmVerifiedLocation,
+                    onDismissVerification = viewModel::dismissVerificationSheet,
                     onSwapEndpoints = viewModel::swapEndpoints,
                     onApplyPreset = viewModel::applyCorridorPreset,
-                    onRecalculate = { viewModel.recalculateTrip(fetchNetwork = true) },
+                    onPlanRoute = viewModel::requestPlanRouteWithVerificationGuard,
                     onUpdateConditions = viewModel::updateConditions,
                     onSelectStop = viewModel::selectStop,
                     onToggleSyncToCar = viewModel::toggleSyncToCar,
+                    onSendSavedTripToCar = viewModel::sendSavedTripToCar,
+                    onRerunSavedTripLiveWeather = viewModel::rerunSavedTripWithLiveWeather,
+                    onTogglePinTrip = viewModel::togglePinTrip,
+                    onDeleteSavedTrip = viewModel::deleteSavedTrip,
+                    onSyncTripsNow = viewModel::syncTripsNow,
+                    onSignInGoogle = {
+                        lifecycleScope.launch {
+                            GoogleSignInHelper.requestGoogleIdToken(this@MainActivity)
+                                .onSuccess { token -> viewModel.signInWithGoogleToken(token) }
+                                .onFailure { err -> viewModel.setStatusFeedback(err.message ?: "Google Sign-In unavailable") }
+                        }
+                    },
+                    onSignOutGoogle = viewModel::signOutCloudSync,
                     onSaveNetworkRule = viewModel::saveNetworkRule,
                     onResetNetworkRules = viewModel::resetNetworkRules,
                     onSaveApiKeys = viewModel::saveApiKeys,
+                    onSaveGitHubConfig = viewModel::saveGitHubUpdateConfig,
+                    onCheckForUpdates = viewModel::checkForUpdatesManual,
+                    onDismissUpdateBanner = viewModel::dismissUpdateBanner,
+                    onOpenUpdateInGitHub = { info ->
+                        ApkUpdateDownloader.openReleaseInBrowserOrObtainium(this@MainActivity, info.htmlUrl)
+                    },
+                    onDownloadUpdateApk = { info ->
+                        val url = info.apkDownloadUrl ?: return@VoltRouteApp
+                        ApkUpdateDownloader.startApkDownloadAndInstall(
+                            activity = this@MainActivity,
+                            downloadUrl = url,
+                            fileName = info.apkFileName ?: "VoltRouteEV-v${info.latestVersionName}.apk",
+                            githubToken = uiState.githubToken,
+                            onStatus = viewModel::setStatusFeedback
+                        )
+                    },
                     onUpdatePaneSplitFraction = viewModel::updatePaneSplitFraction,
                     onNavigateStop = { station ->
                         MapsHandoffHelper.navigateToStop(this@MainActivity, station)
@@ -152,7 +203,7 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onExportJson = {
-                        exportTripLauncher.launch("voltroute_trip_plan.json")
+                        exportTripLauncher.launch("voltroute_trip_history_backup.json")
                     },
                     onImportJson = {
                         importTripLauncher.launch(arrayOf("application/json", "text/plain"))
@@ -176,14 +227,14 @@ class MainActivity : ComponentActivity() {
     ) {
         val shortcuts = listOf(
             KeyboardShortcutInfo("Show Keyboard Shortcuts", KeyEvent.KEYCODE_F1, 0),
-            KeyboardShortcutInfo("Recalculate EV Route", KeyEvent.KEYCODE_R, KeyEvent.META_CTRL_ON),
+            KeyboardShortcutInfo("Verify & Recalculate EV Route", KeyEvent.KEYCODE_R, KeyEvent.META_CTRL_ON),
             KeyboardShortcutInfo("Toggle Sync to Android Auto", KeyEvent.KEYCODE_S, KeyEvent.META_CTRL_ON),
             KeyboardShortcutInfo("Print PDF Trip Sheet", KeyEvent.KEYCODE_P, KeyEvent.META_CTRL_ON),
             KeyboardShortcutInfo("Plan Tab", KeyEvent.KEYCODE_1, KeyEvent.META_CTRL_ON),
-            KeyboardShortcutInfo("Stops Tab", KeyEvent.KEYCODE_2, KeyEvent.META_CTRL_ON),
-            KeyboardShortcutInfo("EV Garage Tab", KeyEvent.KEYCODE_3, KeyEvent.META_CTRL_ON),
-            KeyboardShortcutInfo("Network Rates Tab", KeyEvent.KEYCODE_4, KeyEvent.META_CTRL_ON),
-            KeyboardShortcutInfo("Car Sync Tab", KeyEvent.KEYCODE_5, KeyEvent.META_CTRL_ON)
+            KeyboardShortcutInfo("Trip History Tab", KeyEvent.KEYCODE_2, KeyEvent.META_CTRL_ON),
+            KeyboardShortcutInfo("Stops Tab", KeyEvent.KEYCODE_3, KeyEvent.META_CTRL_ON),
+            KeyboardShortcutInfo("EV Garage & Rates Tab", KeyEvent.KEYCODE_4, KeyEvent.META_CTRL_ON),
+            KeyboardShortcutInfo("Sync & Updates Tab", KeyEvent.KEYCODE_5, KeyEvent.META_CTRL_ON)
         )
         data?.add(KeyboardShortcutGroup("VoltRoute EV", shortcuts))
     }

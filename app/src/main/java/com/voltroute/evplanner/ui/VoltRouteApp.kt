@@ -25,15 +25,19 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AttachMoney
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ElectricCar
 import androidx.compose.material.icons.filled.EvStation
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -41,7 +45,11 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -51,6 +59,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -76,11 +85,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.window.layout.FoldingFeature
 import com.voltroute.evplanner.core.data.repo.CorridorPreset
+import com.voltroute.evplanner.core.data.sync.SavedTripItem
+import com.voltroute.evplanner.core.data.update.ReleaseUpdateInfo
 import com.voltroute.evplanner.core.engine.ChargeCurveEngine
+import com.voltroute.evplanner.core.model.AddressCandidate
 import com.voltroute.evplanner.core.model.ChargingStation
 import com.voltroute.evplanner.core.model.EvVehicle
 import com.voltroute.evplanner.core.model.NetworkPricingRule
 import com.voltroute.evplanner.core.model.TripConditions
+import com.voltroute.evplanner.core.model.VerifiedLocation
+import com.voltroute.evplanner.ui.components.AddressVerificationSheet
 import com.voltroute.evplanner.ui.components.BoundedEscapeDialog
 import com.voltroute.evplanner.ui.components.ChargeCurveChartCard
 import com.voltroute.evplanner.ui.components.DesktopTooltipIconButton
@@ -89,10 +103,12 @@ import com.voltroute.evplanner.ui.components.LocalTextInputFocusTracker
 import com.voltroute.evplanner.ui.components.TextInputFocusTracker
 import com.voltroute.evplanner.ui.components.TripCostSummaryCard
 import com.voltroute.evplanner.ui.screens.NetworkPricingPane
+import com.voltroute.evplanner.ui.screens.SavedTripsScreen
 import com.voltroute.evplanner.ui.screens.StopsAndMapPane
 import com.voltroute.evplanner.ui.screens.SyncAndSettingsPane
 import com.voltroute.evplanner.ui.screens.TripPlannerPane
 import com.voltroute.evplanner.ui.screens.VehicleGaragePane
+import com.voltroute.evplanner.ui.state.AddressSearchTarget
 import com.voltroute.evplanner.ui.state.AppDestination
 import com.voltroute.evplanner.ui.state.EvTripUiState
 
@@ -107,15 +123,31 @@ fun VoltRouteApp(
     onToggleNacsAdapter: () -> Unit,
     onOriginChange: (String) -> Unit,
     onDestinationChange: (String) -> Unit,
+    onSearchVerify: (AddressSearchTarget) -> Unit,
+    onSuggestionTapped: (AddressSearchTarget, AddressCandidate) -> Unit,
+    onConfirmVerifiedLocation: (VerifiedLocation) -> Unit,
+    onDismissVerification: () -> Unit,
     onSwapEndpoints: () -> Unit,
     onApplyPreset: (CorridorPreset) -> Unit,
-    onRecalculate: () -> Unit,
+    onPlanRoute: () -> Unit,
     onUpdateConditions: ((TripConditions) -> TripConditions) -> Unit,
     onSelectStop: (Int) -> Unit,
     onToggleSyncToCar: () -> Unit,
+    onSendSavedTripToCar: (String) -> Unit,
+    onRerunSavedTripLiveWeather: (SavedTripItem) -> Unit,
+    onTogglePinTrip: (String) -> Unit,
+    onDeleteSavedTrip: (String) -> Unit,
+    onSyncTripsNow: () -> Unit,
+    onSignInGoogle: () -> Unit,
+    onSignOutGoogle: () -> Unit,
     onSaveNetworkRule: (NetworkPricingRule) -> Unit,
     onResetNetworkRules: () -> Unit,
-    onSaveApiKeys: (String, String) -> Unit,
+    onSaveApiKeys: (String, String, String) -> Unit,
+    onSaveGitHubConfig: (String, String) -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onDismissUpdateBanner: () -> Unit,
+    onOpenUpdateInGitHub: (ReleaseUpdateInfo) -> Unit,
+    onDownloadUpdateApk: (ReleaseUpdateInfo) -> Unit,
     onUpdatePaneSplitFraction: (Float) -> Unit,
     onNavigateStop: (ChargingStation) -> Unit,
     onOpenMultiStopMaps: () -> Unit,
@@ -126,6 +158,7 @@ fun VoltRouteApp(
     onClearMessage: () -> Unit
 ) {
     var activeTab by rememberSaveable { mutableStateOf(AppDestination.PLAN) }
+    var garageSubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = EV Profiles, 1 = Network Rates
     var showShortcutsDialog by rememberSaveable { mutableStateOf(false) }
     val textFocusTracker = remember { TextInputFocusTracker() }
     val rootFocusRequester = remember { FocusRequester() }
@@ -152,7 +185,6 @@ fun VoltRouteApp(
                 .focusable()
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    // F1 always opens shortcuts help
                     if (event.key == Key.F1) {
                         showShortcutsDialog = !showShortcutsDialog
                         return@onPreviewKeyEvent true
@@ -161,19 +193,18 @@ fun VoltRouteApp(
                         showShortcutsDialog = false
                         return@onPreviewKeyEvent true
                     }
-                    // Yield ALL printable keys, Space, Enter, Shift+/, and Ctrl+Z/A/C/X/V when typing
                     if (textFocusTracker.isTextInputFocused) {
                         return@onPreviewKeyEvent false
                     }
                     if (event.isCtrlPressed) {
                         when (event.key) {
-                            Key.R -> { onRecalculate(); true }
+                            Key.R -> { onPlanRoute(); true }
                             Key.S -> { onToggleSyncToCar(); true }
                             Key.P -> { onPrintTrip(); true }
                             Key.One -> { activeTab = AppDestination.PLAN; true }
-                            Key.Two -> { activeTab = AppDestination.STOPS; true }
-                            Key.Three -> { activeTab = AppDestination.GARAGE; true }
-                            Key.Four -> { activeTab = AppDestination.RATES; true }
+                            Key.Two -> { activeTab = AppDestination.TRIPS; true }
+                            Key.Three -> { activeTab = AppDestination.STOPS; true }
+                            Key.Four -> { activeTab = AppDestination.GARAGE; true }
                             Key.Five -> { activeTab = AppDestination.SYNC; true }
                             else -> false
                         }
@@ -195,11 +226,21 @@ fun VoltRouteApp(
                 contentWindowInsets = WindowInsets.safeDrawing,
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 topBar = {
-                    VoltRouteTopBar(
-                        state = state,
-                        onPrintTrip = onPrintTrip,
-                        onShowShortcuts = { showShortcutsDialog = true }
-                    )
+                    Column {
+                        VoltRouteTopBar(
+                            state = state,
+                            onPrintTrip = onPrintTrip,
+                            onShowShortcuts = { showShortcutsDialog = true }
+                        )
+                        if (state.showUpdateBanner && state.availableUpdate != null) {
+                            UpdateAvailableBanner(
+                                update = state.availableUpdate,
+                                onOpenGitHub = { onOpenUpdateInGitHub(state.availableUpdate) },
+                                onDownloadApk = { onDownloadUpdateApk(state.availableUpdate) },
+                                onDismiss = onDismissUpdateBanner
+                            )
+                        }
+                    }
                 },
                 bottomBar = {
                     if (isCompact) {
@@ -268,7 +309,6 @@ fun VoltRouteApp(
                         }
                     }
 
-                    // Adaptive Pane Container
                     BoxWithConstraints(
                         modifier = Modifier
                             .weight(1f)
@@ -280,7 +320,6 @@ fun VoltRouteApp(
 
                         when {
                             isTabletop -> {
-                                // Foldable half-opened horizontal tabletop: map/stops on top half, controls on bottom half
                                 Column(
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                     modifier = Modifier.fillMaxSize().semantics { testTag = "tabletop_layout" }
@@ -296,6 +335,8 @@ fun VoltRouteApp(
                                     PaneSurface(modifier = Modifier.weight(1f).fillMaxWidth()) {
                                         PrimaryDestinationContent(
                                             activeTab = activeTab,
+                                            garageSubTab = garageSubTab,
+                                            onGarageSubTabChange = { garageSubTab = it },
                                             state = state,
                                             chargeCurveEngine = chargeCurveEngine,
                                             onSelectVehicle = onSelectVehicle,
@@ -304,15 +345,28 @@ fun VoltRouteApp(
                                             onToggleNacsAdapter = onToggleNacsAdapter,
                                             onOriginChange = onOriginChange,
                                             onDestinationChange = onDestinationChange,
+                                            onSearchVerify = onSearchVerify,
+                                            onSuggestionTapped = onSuggestionTapped,
                                             onSwapEndpoints = onSwapEndpoints,
                                             onApplyPreset = onApplyPreset,
-                                            onRecalculate = onRecalculate,
+                                            onPlanRoute = onPlanRoute,
                                             onUpdateConditions = onUpdateConditions,
                                             onSelectStop = onSelectStop,
                                             onToggleSyncToCar = onToggleSyncToCar,
+                                            onSendSavedTripToCar = onSendSavedTripToCar,
+                                            onRerunSavedTripLiveWeather = onRerunSavedTripLiveWeather,
+                                            onTogglePinTrip = onTogglePinTrip,
+                                            onDeleteSavedTrip = onDeleteSavedTrip,
+                                            onSyncTripsNow = onSyncTripsNow,
+                                            onSignInGoogle = onSignInGoogle,
+                                            onSignOutGoogle = onSignOutGoogle,
                                             onSaveNetworkRule = onSaveNetworkRule,
                                             onResetNetworkRules = onResetNetworkRules,
                                             onSaveApiKeys = onSaveApiKeys,
+                                            onSaveGitHubConfig = onSaveGitHubConfig,
+                                            onCheckForUpdates = onCheckForUpdates,
+                                            onOpenUpdateInGitHub = onOpenUpdateInGitHub,
+                                            onDownloadUpdateApk = onDownloadUpdateApk,
                                             onNavigateStop = onNavigateStop,
                                             onOpenMultiStopMaps = onOpenMultiStopMaps,
                                             onExportJson = onExportJson,
@@ -328,6 +382,8 @@ fun VoltRouteApp(
                             isCompact -> {
                                 PrimaryDestinationContent(
                                     activeTab = activeTab,
+                                    garageSubTab = garageSubTab,
+                                    onGarageSubTabChange = { garageSubTab = it },
                                     state = state,
                                     chargeCurveEngine = chargeCurveEngine,
                                     onSelectVehicle = onSelectVehicle,
@@ -336,15 +392,28 @@ fun VoltRouteApp(
                                     onToggleNacsAdapter = onToggleNacsAdapter,
                                     onOriginChange = onOriginChange,
                                     onDestinationChange = onDestinationChange,
+                                    onSearchVerify = onSearchVerify,
+                                    onSuggestionTapped = onSuggestionTapped,
                                     onSwapEndpoints = onSwapEndpoints,
                                     onApplyPreset = onApplyPreset,
-                                    onRecalculate = onRecalculate,
+                                    onPlanRoute = onPlanRoute,
                                     onUpdateConditions = onUpdateConditions,
                                     onSelectStop = onSelectStop,
                                     onToggleSyncToCar = onToggleSyncToCar,
+                                    onSendSavedTripToCar = onSendSavedTripToCar,
+                                    onRerunSavedTripLiveWeather = onRerunSavedTripLiveWeather,
+                                    onTogglePinTrip = onTogglePinTrip,
+                                    onDeleteSavedTrip = onDeleteSavedTrip,
+                                    onSyncTripsNow = onSyncTripsNow,
+                                    onSignInGoogle = onSignInGoogle,
+                                    onSignOutGoogle = onSignOutGoogle,
                                     onSaveNetworkRule = onSaveNetworkRule,
                                     onResetNetworkRules = onResetNetworkRules,
                                     onSaveApiKeys = onSaveApiKeys,
+                                    onSaveGitHubConfig = onSaveGitHubConfig,
+                                    onCheckForUpdates = onCheckForUpdates,
+                                    onOpenUpdateInGitHub = onOpenUpdateInGitHub,
+                                    onDownloadUpdateApk = onDownloadUpdateApk,
                                     onNavigateStop = onNavigateStop,
                                     onOpenMultiStopMaps = onOpenMultiStopMaps,
                                     onExportJson = onExportJson,
@@ -356,7 +425,6 @@ fun VoltRouteApp(
                             }
 
                             isExpanded3Pane -> {
-                                // >= 1360.dp Desktop: 3 panes (Active Workspace | Stops & Map | Charge Curve & Cost Insights)
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     modifier = Modifier.fillMaxSize().semantics { testTag = "three_pane_layout" }
@@ -364,6 +432,8 @@ fun VoltRouteApp(
                                     PaneSurface(modifier = Modifier.weight(0.34f).fillMaxHeight()) {
                                         PrimaryDestinationContent(
                                             activeTab = if (activeTab == AppDestination.STOPS) AppDestination.PLAN else activeTab,
+                                            garageSubTab = garageSubTab,
+                                            onGarageSubTabChange = { garageSubTab = it },
                                             state = state,
                                             chargeCurveEngine = chargeCurveEngine,
                                             onSelectVehicle = onSelectVehicle,
@@ -372,15 +442,28 @@ fun VoltRouteApp(
                                             onToggleNacsAdapter = onToggleNacsAdapter,
                                             onOriginChange = onOriginChange,
                                             onDestinationChange = onDestinationChange,
+                                            onSearchVerify = onSearchVerify,
+                                            onSuggestionTapped = onSuggestionTapped,
                                             onSwapEndpoints = onSwapEndpoints,
                                             onApplyPreset = onApplyPreset,
-                                            onRecalculate = onRecalculate,
+                                            onPlanRoute = onPlanRoute,
                                             onUpdateConditions = onUpdateConditions,
                                             onSelectStop = onSelectStop,
                                             onToggleSyncToCar = onToggleSyncToCar,
+                                            onSendSavedTripToCar = onSendSavedTripToCar,
+                                            onRerunSavedTripLiveWeather = onRerunSavedTripLiveWeather,
+                                            onTogglePinTrip = onTogglePinTrip,
+                                            onDeleteSavedTrip = onDeleteSavedTrip,
+                                            onSyncTripsNow = onSyncTripsNow,
+                                            onSignInGoogle = onSignInGoogle,
+                                            onSignOutGoogle = onSignOutGoogle,
                                             onSaveNetworkRule = onSaveNetworkRule,
                                             onResetNetworkRules = onResetNetworkRules,
                                             onSaveApiKeys = onSaveApiKeys,
+                                            onSaveGitHubConfig = onSaveGitHubConfig,
+                                            onCheckForUpdates = onCheckForUpdates,
+                                            onOpenUpdateInGitHub = onOpenUpdateInGitHub,
+                                            onDownloadUpdateApk = onDownloadUpdateApk,
                                             onNavigateStop = onNavigateStop,
                                             onOpenMultiStopMaps = onOpenMultiStopMaps,
                                             onExportJson = onExportJson,
@@ -420,7 +503,6 @@ fun VoltRouteApp(
                             }
 
                             else -> {
-                                // 600..1359.dp Medium / Googlebook / Book Foldable: 2 panes with draggable divider
                                 val effectiveSplit = if (isBook) 0.50f else state.paneSplitFraction
                                 Row(
                                     modifier = Modifier.fillMaxSize().semantics {
@@ -435,6 +517,8 @@ fun VoltRouteApp(
                                     ) {
                                         PrimaryDestinationContent(
                                             activeTab = if (activeTab == AppDestination.STOPS) AppDestination.PLAN else activeTab,
+                                            garageSubTab = garageSubTab,
+                                            onGarageSubTabChange = { garageSubTab = it },
                                             state = state,
                                             chargeCurveEngine = chargeCurveEngine,
                                             onSelectVehicle = onSelectVehicle,
@@ -443,15 +527,28 @@ fun VoltRouteApp(
                                             onToggleNacsAdapter = onToggleNacsAdapter,
                                             onOriginChange = onOriginChange,
                                             onDestinationChange = onDestinationChange,
+                                            onSearchVerify = onSearchVerify,
+                                            onSuggestionTapped = onSuggestionTapped,
                                             onSwapEndpoints = onSwapEndpoints,
                                             onApplyPreset = onApplyPreset,
-                                            onRecalculate = onRecalculate,
+                                            onPlanRoute = onPlanRoute,
                                             onUpdateConditions = onUpdateConditions,
                                             onSelectStop = onSelectStop,
                                             onToggleSyncToCar = onToggleSyncToCar,
+                                            onSendSavedTripToCar = onSendSavedTripToCar,
+                                            onRerunSavedTripLiveWeather = onRerunSavedTripLiveWeather,
+                                            onTogglePinTrip = onTogglePinTrip,
+                                            onDeleteSavedTrip = onDeleteSavedTrip,
+                                            onSyncTripsNow = onSyncTripsNow,
+                                            onSignInGoogle = onSignInGoogle,
+                                            onSignOutGoogle = onSignOutGoogle,
                                             onSaveNetworkRule = onSaveNetworkRule,
                                             onResetNetworkRules = onResetNetworkRules,
                                             onSaveApiKeys = onSaveApiKeys,
+                                            onSaveGitHubConfig = onSaveGitHubConfig,
+                                            onCheckForUpdates = onCheckForUpdates,
+                                            onOpenUpdateInGitHub = onOpenUpdateInGitHub,
+                                            onDownloadUpdateApk = onDownloadUpdateApk,
                                             onNavigateStop = onNavigateStop,
                                             onOpenMultiStopMaps = onOpenMultiStopMaps,
                                             onExportJson = onExportJson,
@@ -490,6 +587,32 @@ fun VoltRouteApp(
         }
     }
 
+    // Mandatory Search -> Verify -> Confirm Modal Sheet
+    val session = state.verificationSession
+    if (session != null) {
+        val refPoint = if (session.target == AddressSearchTarget.DESTINATION) {
+            state.verifiedOrigin?.toLatLng() ?: state.lastKnownBiasLocation
+        } else {
+            state.lastKnownBiasLocation
+        }
+        val refLabel = if (session.target == AddressSearchTarget.DESTINATION && state.verifiedOrigin != null) {
+            "Verified Origin"
+        } else {
+            "Last Location"
+        }
+        AddressVerificationSheet(
+            targetLabel = session.target.label,
+            rawSearchQuery = session.rawQuery,
+            candidates = session.candidates,
+            initialSelectedCandidate = session.initialSelected,
+            referencePoint = refPoint,
+            referenceLabel = refLabel,
+            onConfirm = onConfirmVerifiedLocation,
+            onEditSearch = onDismissVerification,
+            onDismiss = onDismissVerification
+        )
+    }
+
     if (showShortcutsDialog) {
         BoundedEscapeDialog(onDismissRequest = { showShortcutsDialog = false }) {
             Column(
@@ -498,12 +621,12 @@ fun VoltRouteApp(
             ) {
                 Text("Keyboard Shortcuts", style = MaterialTheme.typography.headlineSmall)
                 ShortcutRow("F1", "Show / hide keyboard shortcuts")
-                ShortcutRow("Ctrl + R", "Recalculate EV route & live weather")
+                ShortcutRow("Ctrl + R", "Verify & recalculate EV route")
                 ShortcutRow("Ctrl + S", "Toggle Start / Sync to Android Auto")
                 ShortcutRow("Ctrl + P", "Print / export PDF trip sheet")
-                ShortcutRow("Ctrl + 1..5", "Switch Plan, Stops, Garage, Rates, Sync")
+                ShortcutRow("Ctrl + 1..5", "Switch Plan, Trips, Stops, Garage, Sync")
                 ShortcutRow("Ctrl + Scroll", "Zoom interactive route map preview")
-                ShortcutRow("Esc", "Dismiss active dialog or menu")
+                ShortcutRow("Esc", "Dismiss active dialog or verification sheet")
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
                     Button(
@@ -513,6 +636,73 @@ fun VoltRouteApp(
                         Text("Close")
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpdateAvailableBanner(
+    update: ReleaseUpdateInfo,
+    onOpenGitHub: () -> Unit,
+    onDownloadApk: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.primaryContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { testTag = "update_available_banner" }
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+        ) {
+            Icon(
+                Icons.Default.SystemUpdate,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(18.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Update Available: v${update.latestVersionName}",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = update.releaseNotes.lineSequence().firstOrNull().orEmpty(),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            OutlinedButton(
+                onClick = onOpenGitHub,
+                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            ) {
+                Text("Obtainium / GitHub", maxLines = 1, softWrap = false)
+            }
+            if (!update.apkDownloadUrl.isNullOrBlank()) {
+                Button(
+                    onClick = onDownloadApk,
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                ) {
+                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("APK", maxLines = 1, softWrap = false)
+                }
+            }
+            DesktopTooltipIconButton(
+                tooltip = "Dismiss update banner",
+                onClick = onDismiss
+            ) {
+                Icon(Icons.Default.Close, contentDescription = "Dismiss update banner")
             }
         }
     }
@@ -549,7 +739,6 @@ private fun VoltRouteTopBar(
                 modifier = Modifier.weight(1f)
             )
 
-            // Live Online/Offline connectivity badge
             Surface(
                 shape = CircleShape,
                 color = if (state.isOnline) {
@@ -624,6 +813,8 @@ private fun PaneSurface(
 @Composable
 private fun PrimaryDestinationContent(
     activeTab: AppDestination,
+    garageSubTab: Int,
+    onGarageSubTabChange: (Int) -> Unit,
     state: EvTripUiState,
     chargeCurveEngine: ChargeCurveEngine,
     onSelectVehicle: (String) -> Unit,
@@ -632,15 +823,28 @@ private fun PrimaryDestinationContent(
     onToggleNacsAdapter: () -> Unit,
     onOriginChange: (String) -> Unit,
     onDestinationChange: (String) -> Unit,
+    onSearchVerify: (AddressSearchTarget) -> Unit,
+    onSuggestionTapped: (AddressSearchTarget, AddressCandidate) -> Unit,
     onSwapEndpoints: () -> Unit,
     onApplyPreset: (CorridorPreset) -> Unit,
-    onRecalculate: () -> Unit,
+    onPlanRoute: () -> Unit,
     onUpdateConditions: ((TripConditions) -> TripConditions) -> Unit,
     onSelectStop: (Int) -> Unit,
     onToggleSyncToCar: () -> Unit,
+    onSendSavedTripToCar: (String) -> Unit,
+    onRerunSavedTripLiveWeather: (SavedTripItem) -> Unit,
+    onTogglePinTrip: (String) -> Unit,
+    onDeleteSavedTrip: (String) -> Unit,
+    onSyncTripsNow: () -> Unit,
+    onSignInGoogle: () -> Unit,
+    onSignOutGoogle: () -> Unit,
     onSaveNetworkRule: (NetworkPricingRule) -> Unit,
     onResetNetworkRules: () -> Unit,
-    onSaveApiKeys: (String, String) -> Unit,
+    onSaveApiKeys: (String, String, String) -> Unit,
+    onSaveGitHubConfig: (String, String) -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onOpenUpdateInGitHub: (ReleaseUpdateInfo) -> Unit,
+    onDownloadUpdateApk: (ReleaseUpdateInfo) -> Unit,
     onNavigateStop: (ChargingStation) -> Unit,
     onOpenMultiStopMaps: () -> Unit,
     onExportJson: () -> Unit,
@@ -656,12 +860,23 @@ private fun PrimaryDestinationContent(
             onToggleNacsAdapter = onToggleNacsAdapter,
             onOriginChange = onOriginChange,
             onDestinationChange = onDestinationChange,
+            onSearchVerify = onSearchVerify,
+            onSuggestionTapped = onSuggestionTapped,
             onSwapEndpoints = onSwapEndpoints,
             onApplyPreset = onApplyPreset,
-            onRecalculate = onRecalculate,
+            onPlanRoute = onPlanRoute,
             onUpdateConditions = onUpdateConditions,
             onToggleSyncToCar = onToggleSyncToCar,
             onOpenMultiStopMaps = onOpenMultiStopMaps
+        )
+        AppDestination.TRIPS -> SavedTripsScreen(
+            state = state,
+            onSendToAndroidAuto = onSendSavedTripToCar,
+            onRerunWithLiveWeather = onRerunSavedTripLiveWeather,
+            onTogglePin = onTogglePinTrip,
+            onDeleteTrip = onDeleteSavedTrip,
+            onSyncNow = onSyncTripsNow,
+            onNavigateStop = onNavigateStop
         )
         AppDestination.STOPS -> StopsAndMapPane(
             state = state,
@@ -669,22 +884,52 @@ private fun PrimaryDestinationContent(
             onNavigateStop = onNavigateStop,
             onOpenMultiStopMaps = onOpenMultiStopMaps
         )
-        AppDestination.GARAGE -> VehicleGaragePane(
-            state = state,
-            chargeCurveEngine = chargeCurveEngine,
-            onSelectVehicle = onSelectVehicle,
-            onSaveCustomVehicle = onSaveCustomVehicle,
-            onDeleteCustomVehicle = onDeleteCustomVehicle
-        )
-        AppDestination.RATES -> NetworkPricingPane(
-            state = state,
-            onSaveRule = onSaveNetworkRule,
-            onResetDefaults = onResetNetworkRules
-        )
+        AppDestination.GARAGE -> Column(modifier = Modifier.fillMaxSize()) {
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                listOf("EV Garage", "Network Rates").forEachIndexed { idx, label ->
+                    SegmentedButton(
+                        selected = garageSubTab == idx,
+                        onClick = { onGarageSubTabChange(idx) },
+                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = 2),
+                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    ) {
+                        Text(label, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+            if (garageSubTab == 0) {
+                VehicleGaragePane(
+                    state = state,
+                    chargeCurveEngine = chargeCurveEngine,
+                    onSelectVehicle = onSelectVehicle,
+                    onSaveCustomVehicle = onSaveCustomVehicle,
+                    onDeleteCustomVehicle = onDeleteCustomVehicle,
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
+                NetworkPricingPane(
+                    state = state,
+                    onSaveRule = onSaveNetworkRule,
+                    onResetDefaults = onResetNetworkRules,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
         AppDestination.SYNC -> SyncAndSettingsPane(
             state = state,
             onToggleSyncToCar = onToggleSyncToCar,
+            onSignInGoogle = onSignInGoogle,
+            onSignOutGoogle = onSignOutGoogle,
+            onSyncTripsNow = onSyncTripsNow,
             onSaveApiKeys = onSaveApiKeys,
+            onSaveGitHubConfig = onSaveGitHubConfig,
+            onCheckForUpdates = onCheckForUpdates,
+            onOpenUpdateInGitHub = onOpenUpdateInGitHub,
+            onDownloadUpdateApk = onDownloadUpdateApk,
             onOpenMultiStopMaps = onOpenMultiStopMaps,
             onExportJson = onExportJson,
             onImportJson = onImportJson,
@@ -720,8 +965,8 @@ private fun ShortcutRow(keys: String, description: String) {
 
 private fun AppDestination.icon() = when (this) {
     AppDestination.PLAN -> Icons.Default.Route
+    AppDestination.TRIPS -> Icons.Default.History
     AppDestination.STOPS -> Icons.Default.EvStation
     AppDestination.GARAGE -> Icons.Default.ElectricCar
-    AppDestination.RATES -> Icons.Default.AttachMoney
-    AppDestination.SYNC -> Icons.Default.DirectionsCar
+    AppDestination.SYNC -> Icons.Default.Settings
 }

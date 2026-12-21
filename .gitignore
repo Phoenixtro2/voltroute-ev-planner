@@ -9,6 +9,7 @@ captures/
 
 # Local environment & signing secrets
 local.properties
+app/google-services.json
 *.keystore
 *.jks
 *.p12

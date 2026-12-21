@@ -2,6 +2,7 @@ package com.voltroute.evplanner.car
 
 import android.app.Application
 import androidx.car.app.CarContext
+import androidx.car.app.model.ListTemplate
 import androidx.car.app.model.PaneTemplate
 import androidx.car.app.model.PlaceListMapTemplate
 import androidx.car.app.model.Row
@@ -10,6 +11,8 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.voltroute.evplanner.core.data.SeedCatalog
 import com.voltroute.evplanner.core.data.repo.CorridorStationCatalog
+import com.voltroute.evplanner.core.data.sync.SavedTripItem
+import com.voltroute.evplanner.core.data.sync.TripSyncStatus
 import com.voltroute.evplanner.core.engine.StopSchedulerEngine
 import com.voltroute.evplanner.core.model.LatLngPoint
 import com.voltroute.evplanner.core.model.PlannedTrip
@@ -58,7 +61,7 @@ class CarAppScreensTest {
     }
 
     @Test
-    fun tripStopsScreen_rendersPlaceListMapTemplateWithScheduledStops() {
+    fun tripStopsScreen_rendersPlaceListMapTemplateWithScheduledStopsAndSavedTripsAction() {
         val flow = MutableStateFlow<PlannedTrip?>(syncedTrip)
         val screen = TripStopsScreen(testCarContext, flow)
 
@@ -71,6 +74,34 @@ class CarAppScreensTest {
             "Title should reference Bolt EUV",
             mapTemplate.title?.toString()?.contains("Bolt EUV") == true
         )
+        assertTrue(
+            "ActionStrip should include Saved Trips entry",
+            mapTemplate.actionStrip?.actions?.any { it.title.toString().contains("Saved Trips") } == true
+        )
+    }
+
+    @Test
+    fun savedTripsCarScreen_rendersTopFivePinnedAndRecentTripsInListTemplate() {
+        val savedFlow = MutableStateFlow(
+            listOf(
+                SavedTripItem(
+                    id = "trip_pinned_1",
+                    trip = syncedTrip,
+                    isPinned = true,
+                    syncStatus = TripSyncStatus.SYNCED,
+                    updatedAtEpochMs = 2000L
+                )
+            )
+        )
+        var activatedId: String? = null
+        val screen = SavedTripsCarScreen(testCarContext, savedFlow) { activatedId = it }
+
+        val template = screen.onGetTemplate()
+        assertTrue("Expected ListTemplate", template is ListTemplate)
+        val rows = (template as ListTemplate).singleList?.items?.filterIsInstance<Row>().orEmpty()
+        assertEquals(1, rows.size)
+        assertTrue(rows.first().title.toString().contains("[Pinned]"))
+        assertTrue(rows.first().title.toString().contains("Rapid City, SD"))
     }
 
     @Test
@@ -91,7 +122,6 @@ class CarAppScreensTest {
         val navAction = pane.actions.first { it.title.toString().contains("Navigate in Google Maps") }
         assertTrue(navAction.onClickDelegate != null)
 
-        // Trigger Google Maps handoff intent via TestCarContext
         screen.launchGoogleMapsNavigation()
         val startedIntents = testCarContext.startCarAppIntents
         assertEquals(1, startedIntents.size)

@@ -5,9 +5,19 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+// Conditionally apply google-services plugin when app/google-services.json is present
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 base {
     archivesName.set("VoltRouteEV")
 }
+
+val resolvedVersionName: String = providers.gradleProperty("appVersionName").orNull
+    ?: libs.versions.appVersionName.get()
+val resolvedVersionCode: Int = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull()
+    ?: libs.versions.appVersionCode.get().toInt()
 
 android {
     namespace = "com.voltroute.evplanner"
@@ -22,8 +32,8 @@ android {
         applicationId = "com.voltroute.evplanner"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -31,9 +41,41 @@ android {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
 
-        // Optional NLR API key injected via local.properties / gradle.properties or configured in-app
+        // Optional provider keys & update repository defaults
         buildConfigField("String", "DEFAULT_NLR_API_KEY", "\"\"")
         buildConfigField("String", "DEFAULT_GOOGLE_ROUTES_API_KEY", "\"\"")
+        buildConfigField("String", "DEFAULT_GOOGLE_PLACES_API_KEY", "\"\"")
+        buildConfigField("String", "DEFAULT_GOOGLE_WEB_CLIENT_ID", "\"\"")
+        buildConfigField("String", "DEFAULT_GITHUB_REPO", "\"Phoenixtro2/voltroute-ev-planner\"")
+    }
+
+    // Build a single universal 64-bit APK so one artifact installs on Pixel 11 Pro & HP Googlebook 14
+    splits {
+        abi {
+            isEnable = false
+        }
+    }
+
+    signingConfigs {
+        val keystorePath = providers.gradleProperty("RELEASE_KEYSTORE_PATH").orNull
+            ?: System.getenv("RELEASE_KEYSTORE_PATH")
+        val keystorePassword = providers.gradleProperty("KEYSTORE_PASSWORD").orNull
+            ?: System.getenv("KEYSTORE_PASSWORD")
+        val keyAliasProp = providers.gradleProperty("KEY_ALIAS").orNull
+            ?: System.getenv("KEY_ALIAS")
+        val keyPasswordProp = providers.gradleProperty("KEY_PASSWORD").orNull
+            ?: System.getenv("KEY_PASSWORD")
+
+        if (!keystorePath.isNullOrBlank() && file(keystorePath).exists() &&
+            !keystorePassword.isNullOrBlank() && !keyAliasProp.isNullOrBlank() && !keyPasswordProp.isNullOrBlank()
+        ) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = keystorePassword
+                keyAlias = keyAliasProp
+                keyPassword = keyPasswordProp
+            }
+        }
     }
 
     buildTypes {
@@ -43,6 +85,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            signingConfigs.findByName("release")?.let { signingConfig = it }
         }
     }
 
@@ -106,7 +149,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.foundation:foundation")
 
-    // Core AndroidX & Adaptive Windowing
+    // Core AndroidX, Adaptive Windowing & WorkManager
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.0")
@@ -114,13 +157,23 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.0")
     implementation("androidx.window:window:1.4.0")
     implementation("androidx.graphics:graphics-path:1.0.1")
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
 
     // Android for Cars App Library (Android Auto)
     implementation("androidx.car.app:app:1.7.0")
     implementation("androidx.car.app:app-projected:1.7.0")
 
+    // Firebase BoM 35.3.0 (Offline-first Firestore + Auth) & Credential Manager Google Sign-In
+    implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
+    implementation("com.google.firebase:firebase-firestore")
+    implementation("com.google.firebase:firebase-auth")
+    implementation("androidx.credentials:credentials:1.5.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
+
     // Coroutines & Serialization
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
 
     // Room + Preferences DataStore (16 KB page-size aligned)
@@ -130,7 +183,7 @@ dependencies {
     ksp("androidx.room:room-compiler:$roomVersion")
     implementation("androidx.datastore:datastore-preferences:1.1.7")
 
-    // Ktor HTTP Client (OSRM, Open-Meteo, NLR AFDC, Nominatim)
+    // Ktor HTTP Client (Photon, OSRM, Open-Meteo, NLR AFDC, GitHub Releases)
     val ktorVersion = "3.1.2"
     implementation("io.ktor:ktor-client-okhttp:$ktorVersion")
     implementation("io.ktor:ktor-client-content-negotiation:$ktorVersion")

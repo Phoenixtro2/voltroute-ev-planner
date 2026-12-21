@@ -1,5 +1,6 @@
 package com.voltroute.evplanner.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,8 +20,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DirectionsCar
@@ -28,12 +32,15 @@ import androidx.compose.material.icons.filled.ElectricBolt
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -68,17 +75,21 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.voltroute.evplanner.core.data.repo.CorridorPreset
 import com.voltroute.evplanner.core.data.repo.CorridorStationCatalog
+import com.voltroute.evplanner.core.model.AddressCandidate
 import com.voltroute.evplanner.core.model.CargoLoad
 import com.voltroute.evplanner.core.model.HvacMode
 import com.voltroute.evplanner.core.model.TripConditions
+import com.voltroute.evplanner.core.model.VerifiedLocation
 import com.voltroute.evplanner.ui.components.DesktopTooltipIconButton
 import com.voltroute.evplanner.ui.components.MetricChip
 import com.voltroute.evplanner.ui.components.VerticalScrollStateBar
 import com.voltroute.evplanner.ui.components.trackTextInputFocus
+import com.voltroute.evplanner.ui.state.AddressSearchTarget
 import com.voltroute.evplanner.ui.state.EvTripUiState
 import kotlin.math.roundToInt
 
@@ -89,9 +100,11 @@ fun TripPlannerPane(
     onToggleNacsAdapter: () -> Unit,
     onOriginChange: (String) -> Unit,
     onDestinationChange: (String) -> Unit,
+    onSearchVerify: (AddressSearchTarget) -> Unit,
+    onSuggestionTapped: (AddressSearchTarget, AddressCandidate) -> Unit,
     onSwapEndpoints: () -> Unit,
     onApplyPreset: (CorridorPreset) -> Unit,
-    onRecalculate: () -> Unit,
+    onPlanRoute: () -> Unit,
     onUpdateConditions: ((TripConditions) -> TripConditions) -> Unit,
     onToggleSyncToCar: () -> Unit,
     onOpenMultiStopMaps: () -> Unit,
@@ -232,7 +245,7 @@ fun TripPlannerPane(
                 }
             }
 
-            // 2. Origin / Destination & Quick Corridor Presets
+            // 2. Origin / Destination with Strict Address Verification (Search -> Verify -> Confirm)
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -245,7 +258,7 @@ fun TripPlannerPane(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Route Corridor",
+                            text = "Route Corridor (Verified)",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -257,46 +270,34 @@ fun TripPlannerPane(
                         }
                     }
 
-                    OutlinedTextField(
-                        value = state.originQuery,
-                        onValueChange = onOriginChange,
-                        label = { Text("Origin") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 480.dp)
-                            .trackTextInputFocus()
-                            .semantics { testTag = "origin_input" }
-                            .onPreviewKeyEvent { ev ->
-                                if (ev.type == KeyEventType.KeyDown && ev.key == Key.Tab) {
-                                    focusManager.moveFocus(if (ev.isShiftPressed) FocusDirection.Previous else FocusDirection.Next)
-                                    true
-                                } else {
-                                    false
-                                }
-                            }
+                    VerifiedAddressField(
+                        label = "Origin",
+                        query = state.originQuery,
+                        verified = state.verifiedOrigin,
+                        suggestions = state.originSuggestions,
+                        isSearching = state.isSearchingOrigin,
+                        inputTag = "origin_input",
+                        badgeTag = "origin_verified_badge",
+                        onQueryChange = onOriginChange,
+                        onTriggerSearchVerify = { onSearchVerify(AddressSearchTarget.ORIGIN) },
+                        onSuggestionClick = { onSuggestionTapped(AddressSearchTarget.ORIGIN, it) },
+                        onMoveFocus = { dir -> focusManager.moveFocus(dir) }
                     )
 
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(10.dp))
 
-                    OutlinedTextField(
-                        value = state.destinationQuery,
-                        onValueChange = onDestinationChange,
-                        label = { Text("Destination") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 480.dp)
-                            .trackTextInputFocus()
-                            .semantics { testTag = "destination_input" }
-                            .onPreviewKeyEvent { ev ->
-                                if (ev.type == KeyEventType.KeyDown && ev.key == Key.Tab) {
-                                    focusManager.moveFocus(if (ev.isShiftPressed) FocusDirection.Previous else FocusDirection.Next)
-                                    true
-                                } else {
-                                    false
-                                }
-                            }
+                    VerifiedAddressField(
+                        label = "Destination",
+                        query = state.destinationQuery,
+                        verified = state.verifiedDestination,
+                        suggestions = state.destinationSuggestions,
+                        isSearching = state.isSearchingDestination,
+                        inputTag = "destination_input",
+                        badgeTag = "destination_verified_badge",
+                        onQueryChange = onDestinationChange,
+                        onTriggerSearchVerify = { onSearchVerify(AddressSearchTarget.DESTINATION) },
+                        onSuggestionClick = { onSuggestionTapped(AddressSearchTarget.DESTINATION, it) },
+                        onMoveFocus = { dir -> focusManager.moveFocus(dir) }
                     )
 
                     Spacer(Modifier.height(10.dp))
@@ -322,12 +323,13 @@ fun TripPlannerPane(
 
                     Spacer(Modifier.height(10.dp))
 
+                    val bothVerified = state.verifiedOrigin != null && state.verifiedDestination != null
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp)
                     ) {
                         Button(
-                            onClick = onRecalculate,
+                            onClick = onPlanRoute,
                             modifier = Modifier
                                 .weight(1f)
                                 .minimumInteractiveComponentSize()
@@ -337,7 +339,7 @@ fun TripPlannerPane(
                         ) {
                             Icon(Icons.Default.Route, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Plan Route", maxLines = 1, softWrap = false)
+                            Text(if (bothVerified) "Plan Route" else "Verify & Plan", maxLines = 1, softWrap = false)
                         }
 
                         FilledTonalButton(
@@ -376,7 +378,7 @@ fun TripPlannerPane(
                         ) {
                             Icon(Icons.Default.Map, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Open Full Multi-Stop Route in Google Maps", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Open Verified Multi-Stop Route in Google Maps", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -564,6 +566,169 @@ fun TripPlannerPane(
             scrollState = scrollState,
             modifier = Modifier.align(Alignment.CenterEnd)
         )
+    }
+}
+
+@Composable
+private fun VerifiedAddressField(
+    label: String,
+    query: String,
+    verified: VerifiedLocation?,
+    suggestions: List<AddressCandidate>,
+    isSearching: Boolean,
+    inputTag: String,
+    badgeTag: String,
+    onQueryChange: (String) -> Unit,
+    onTriggerSearchVerify: () -> Unit,
+    onSuggestionClick: (AddressCandidate) -> Unit,
+    onMoveFocus: (FocusDirection) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp)) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            label = { Text(label) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { onTriggerSearchVerify() }),
+            trailingIcon = {
+                DesktopTooltipIconButton(
+                    tooltip = "Search & verify $label",
+                    onClick = onTriggerSearchVerify
+                ) {
+                    Icon(Icons.Default.Search, contentDescription = "Verify $label")
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .trackTextInputFocus()
+                .semantics { testTag = inputTag }
+                .onPreviewKeyEvent { ev ->
+                    if (ev.type == KeyEventType.KeyDown) {
+                        when (ev.key) {
+                            Key.Tab -> {
+                                onMoveFocus(if (ev.isShiftPressed) FocusDirection.Previous else FocusDirection.Next)
+                                true
+                            }
+                            Key.Enter -> {
+                                onTriggerSearchVerify()
+                                true
+                            }
+                            else -> false
+                        }
+                    } else {
+                        false
+                    }
+                }
+        )
+
+        Spacer(Modifier.height(4.dp))
+
+        // Compact Verified-Address Checkmark Pill (or Unverified Warning Pill)
+        if (verified != null) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.semantics { testTag = badgeTag }
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CheckCircle,
+                        contentDescription = "Verified address",
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = "Verified: ${verified.shortCityState()} (${"%.4f".format(verified.lat)}, ${"%.4f".format(verified.lng)})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        } else {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.tertiaryContainer,
+                modifier = Modifier
+                    .clickable(onClick = onTriggerSearchVerify)
+                    .semantics { testTag = "${badgeTag}_unverified" }
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = "Unverified address",
+                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = if (isSearching) "Searching Photon…" else "Tap Search to verify exact $label",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        // Ranked autocomplete suggestions (tapping any suggestion opens mandatory AddressVerificationSheet)
+        if (verified == null && suggestions.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column {
+                    suggestions.take(4).forEachIndexed { idx, candidate ->
+                        if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable { onSuggestionClick(candidate) }
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = candidate.primaryLabel,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = candidate.formattedAddress,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Verify",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -25,8 +25,10 @@ object MapsHandoffHelper {
     }
 
     fun buildMultiStopRouteUri(trip: PlannedTrip): Uri {
-        val origin = "${trip.route.origin.lat},${trip.route.origin.lng}"
-        val destination = "${trip.route.destination.lat},${trip.route.destination.lng}"
+        val origPt = trip.route.verifiedOrigin?.toLatLng() ?: trip.route.origin
+        val destPt = trip.route.verifiedDestination?.toLatLng() ?: trip.route.destination
+        val origin = "${origPt.lat},${origPt.lng}"
+        val destination = "${destPt.lat},${destPt.lng}"
         val waypoints = trip.stops.joinToString("|") { stop ->
             "${stop.station.lat},${stop.station.lng}"
         }

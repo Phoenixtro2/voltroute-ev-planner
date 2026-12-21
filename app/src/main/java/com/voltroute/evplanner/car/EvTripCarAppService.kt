@@ -7,13 +7,15 @@ import androidx.car.app.Screen
 import androidx.car.app.Session
 import androidx.car.app.validation.HostValidator
 import com.voltroute.evplanner.VoltRouteApplication
+import com.voltroute.evplanner.core.data.sync.SavedTripItem
 import com.voltroute.evplanner.core.model.PlannedTrip
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 
 /**
  * Android Auto CarAppService declared with category androidx.car.app.category.POI
- * so Google Maps navigation handoff works cleanly alongside EV trip stop templates.
+ * so Google Maps navigation handoff works cleanly alongside EV trip stops & Saved Trips.
  */
 class EvTripCarAppService : CarAppService() {
 
@@ -29,14 +31,22 @@ class EvTripCarAppService : CarAppService() {
 
     override fun onCreateSession(): Session {
         val app = application as? VoltRouteApplication
-        val tripFlow: StateFlow<PlannedTrip?> = app?.container?.activeTripState
-            ?: MutableStateFlow(null)
-        return EvTripCarSession(tripFlow)
+        val container = app?.container
+        val tripFlow: StateFlow<PlannedTrip?> = container?.activeTripState ?: MutableStateFlow(null)
+        val savedFlow: StateFlow<List<SavedTripItem>> = container?.savedTripsState ?: MutableStateFlow(emptyList())
+        val onActivate: (String) -> Unit = { tripId ->
+            container?.applicationScope?.launch {
+                container.tripSyncRepository.activateTripInCar(tripId)
+            }
+        }
+        return EvTripCarSession(tripFlow, savedFlow, onActivate)
     }
 }
 
 class EvTripCarSession(
-    private val activeTripFlow: StateFlow<PlannedTrip?>
+    private val activeTripFlow: StateFlow<PlannedTrip?>,
+    private val savedTripsFlow: StateFlow<List<SavedTripItem>> = MutableStateFlow(emptyList()),
+    private val onActivateSavedTrip: (String) -> Unit = {}
 ) : Session() {
 
     override fun onCreateScreen(intent: Intent): Screen {
@@ -44,6 +54,8 @@ class EvTripCarSession(
         return TripStopsScreen(
             carContext = carContext,
             activeTripFlow = activeTripFlow,
+            savedTripsFlow = savedTripsFlow,
+            onActivateSavedTrip = onActivateSavedTrip,
             energyProvider = energyProvider
         )
     }

@@ -32,7 +32,9 @@ data class RouteSummary(
     val polyline: List<LatLngPoint>,
     val elevationGainFeet: Double,
     val providerName: String,
-    val waypointWeather: List<RouteWaypointWeather> = emptyList()
+    val waypointWeather: List<RouteWaypointWeather> = emptyList(),
+    val verifiedOrigin: VerifiedLocation? = null,
+    val verifiedDestination: VerifiedLocation? = null
 )
 
 @Serializable

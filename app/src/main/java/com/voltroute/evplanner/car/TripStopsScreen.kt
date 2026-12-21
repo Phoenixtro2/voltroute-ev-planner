@@ -24,6 +24,7 @@ import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import com.voltroute.evplanner.R
+import com.voltroute.evplanner.core.data.sync.SavedTripItem
 import com.voltroute.evplanner.core.model.DesertSeverity
 import com.voltroute.evplanner.core.model.PlannedTrip
 import kotlinx.coroutines.CoroutineScope
@@ -31,17 +32,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /**
  * Android Auto Screen 1: Uses PlaceListMapTemplate so Android Auto draws the map automatically,
- * displaying the phone-synced trip's scheduled DCFC stops, arrival SoC, charger desert warnings,
- * and a Refresh / Plan toggle ActionStrip.
+ * displaying the active trip's scheduled DCFC stops, arrival SoC, charger desert warnings,
+ * and an ActionStrip with Saved Trips (ListTemplate) and Refresh.
  */
 class TripStopsScreen(
     carContext: CarContext,
     private val activeTripFlow: StateFlow<PlannedTrip?>,
+    private val savedTripsFlow: StateFlow<List<SavedTripItem>> = MutableStateFlow(emptyList()),
+    private val onActivateSavedTrip: (String) -> Unit = {},
     private val energyProvider: CarHardwareEnergyProvider? = null
 ) : Screen(carContext) {
 
@@ -49,7 +53,6 @@ class TripStopsScreen(
     private var collectorJob: Job? = null
     private var currentTrip: PlannedTrip? = activeTripFlow.value
     private var currentTelemetry: CarEnergyTelemetry = CarEnergyTelemetry()
-    private var preferPlanView: Boolean = true
 
     init {
         lifecycle.addObserver(object : DefaultLifecycleObserver {
@@ -87,14 +90,29 @@ class TripStopsScreen(
         val trip = currentTrip
         val title = when {
             trip == null -> "VoltRoute EV — Waiting for Trip"
-            !trip.isSyncedToCar -> "VoltRoute EV — Tap Sync on Phone"
+            !trip.isSyncedToCar -> "VoltRoute EV — Tap Saved or Sync"
             else -> {
                 val liveSuffix = currentTelemetry.batteryPercent?.let { " • Car $it%" }.orEmpty()
                 "${trip.vehicle.model}: ${trip.stops.size} Stops$liveSuffix"
             }
         }
 
+        // Keep ActionStrip cleanly at 2 actions for universal Android Auto head-unit compliance
         val actionStrip = ActionStrip.Builder()
+            .addAction(
+                Action.Builder()
+                    .setTitle("Saved Trips")
+                    .setOnClickListener {
+                        screenManager.push(
+                            SavedTripsCarScreen(
+                                carContext = carContext,
+                                savedTripsFlow = savedTripsFlow,
+                                onActivateTrip = onActivateSavedTrip
+                            )
+                        )
+                    }
+                    .build()
+            )
             .addAction(
                 Action.Builder()
                     .setIcon(
@@ -109,15 +127,6 @@ class TripStopsScreen(
                     }
                     .build()
             )
-            .addAction(
-                Action.Builder()
-                    .setTitle(if (preferPlanView) "Plan $" else "Guest $")
-                    .setOnClickListener {
-                        preferPlanView = !preferPlanView
-                        invalidate()
-                    }
-                    .build()
-            )
             .build()
 
         val listBuilder = ItemList.Builder()
@@ -125,10 +134,11 @@ class TripStopsScreen(
 
         if (trip == null || !trip.isSyncedToCar) {
             listBuilder.setNoItemsMessage(
-                "Plan a route in VoltRoute EV on your phone and toggle 'Start / Sync to Car' to view stops here."
+                "Tap 'Saved Trips' above to load a synced trip, or toggle 'Sync to Car' on your phone."
             )
         } else if (trip.stops.isEmpty()) {
-            anchorLocation = CarLocation.create(trip.route.destination.lat, trip.route.destination.lng)
+            val destPt = trip.route.verifiedDestination?.toLatLng() ?: trip.route.destination
+            anchorLocation = CarLocation.create(destPt.lat, destPt.lng)
             val destMetadata = Metadata.Builder()
                 .setPlace(
                     Place.Builder(anchorLocation)
@@ -162,9 +172,7 @@ class TripStopsScreen(
             val firstStop = trip.stops.first()
             anchorLocation = CarLocation.create(firstStop.station.lat, firstStop.station.lng)
 
-            // Android Auto PlaceListMapTemplate supports up to 6 items safely across head units
             trip.stops.take(6).forEach { stop ->
-                val hasDesert = stop.desertAlertAfterStop != null
                 val markerColor = when (stop.desertAlertAfterStop?.severity) {
                     DesertSeverity.CRITICAL -> CarColor.RED
                     DesertSeverity.CAUTION -> CarColor.YELLOW
@@ -179,11 +187,10 @@ class TripStopsScreen(
                     )
                     .build()
 
-                val cost = if (preferPlanView) stop.costComparison.withPlan else stop.costComparison.withoutPlan
-                val modeTag = if (preferPlanView) "Plan" else "Guest"
-
+                val plan = stop.costComparison.withPlan
+                val guest = stop.costComparison.withoutPlan
                 val line1 = SpannableString(
-                    "   Arr ${stop.arrivalSocPercent}% -> ${stop.departSocPercent}% • ${stop.estimatedChargeMinutes}m • $modeTag $${"%.0f".format(cost.totalSessionCost)} (Hold $${"%.0f".format(cost.minimumFundsToStart)})"
+                    "   Arr ${stop.arrivalSocPercent}% -> ${stop.departSocPercent}% • ${stop.estimatedChargeMinutes}m • Plan $${"%.0f".format(plan.totalSessionCost)} / Guest $${"%.0f".format(guest.minimumFundsToStart)} Hold"
                 ).apply {
                     setSpan(
                         DistanceSpan.create(
@@ -206,7 +213,7 @@ class TripStopsScreen(
                                 carContext = carContext,
                                 stop = stop,
                                 trip = trip,
-                                preferPlanPricing = preferPlanView
+                                preferPlanPricing = true
                             )
                         )
                     }

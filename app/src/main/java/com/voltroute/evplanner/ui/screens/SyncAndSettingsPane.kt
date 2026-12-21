@@ -17,15 +17,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Map
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -48,7 +52,11 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.voltroute.evplanner.BuildConfig
+import com.voltroute.evplanner.core.data.update.ApkUpdateDownloader
+import com.voltroute.evplanner.core.data.update.ReleaseUpdateInfo
 import com.voltroute.evplanner.ui.components.VerticalScrollStateBar
 import com.voltroute.evplanner.ui.components.trackTextInputFocus
 import com.voltroute.evplanner.ui.state.EvTripUiState
@@ -57,7 +65,14 @@ import com.voltroute.evplanner.ui.state.EvTripUiState
 fun SyncAndSettingsPane(
     state: EvTripUiState,
     onToggleSyncToCar: () -> Unit,
-    onSaveApiKeys: (String, String) -> Unit,
+    onSignInGoogle: () -> Unit,
+    onSignOutGoogle: () -> Unit,
+    onSyncTripsNow: () -> Unit,
+    onSaveApiKeys: (String, String, String) -> Unit,
+    onSaveGitHubConfig: (String, String) -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onOpenUpdateInGitHub: (ReleaseUpdateInfo) -> Unit,
+    onDownloadUpdateApk: (ReleaseUpdateInfo) -> Unit,
     onOpenMultiStopMaps: () -> Unit,
     onExportJson: () -> Unit,
     onImportJson: () -> Unit,
@@ -68,7 +83,10 @@ fun SyncAndSettingsPane(
 ) {
     val scrollState = rememberScrollState()
     var nlrKeyDraft by rememberSaveable(state.nlrApiKey) { mutableStateOf(state.nlrApiKey) }
-    var googleKeyDraft by rememberSaveable(state.googleRoutesApiKey) { mutableStateOf(state.googleRoutesApiKey) }
+    var googleRoutesKeyDraft by rememberSaveable(state.googleRoutesApiKey) { mutableStateOf(state.googleRoutesApiKey) }
+    var googlePlacesKeyDraft by rememberSaveable(state.googlePlacesApiKey) { mutableStateOf(state.googlePlacesApiKey) }
+    var githubRepoDraft by rememberSaveable(state.githubRepoSlug) { mutableStateOf(state.githubRepoSlug) }
+    var githubTokenDraft by rememberSaveable(state.githubToken) { mutableStateOf(state.githubToken) }
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(
@@ -78,7 +96,70 @@ fun SyncAndSettingsPane(
                 .verticalScroll(scrollState)
                 .padding(start = 16.dp, end = 22.dp, top = 12.dp, bottom = 24.dp)
         ) {
-            // Android Auto Live Sync Card
+            // 1. Cross-Device Cloud Sync Card (Offline-First Room + Firestore)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(16.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Default.AccountCircle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Cross-Device Cloud Sync",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = state.syncAccountState.statusBadgeLabel,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.semantics { testTag = "sync_account_status" }
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp)) {
+                        if (state.syncAccountState.isSignedIn) {
+                            FilledTonalButton(
+                                onClick = onSyncTripsNow,
+                                modifier = Modifier.weight(1f).defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            ) {
+                                Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Sync Now", maxLines = 1, softWrap = false)
+                            }
+                            OutlinedButton(
+                                onClick = onSignOutGoogle,
+                                modifier = Modifier.weight(1f).defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            ) {
+                                Text("Sign Out", maxLines = 1, softWrap = false)
+                            }
+                        } else {
+                            Button(
+                                onClick = onSignInGoogle,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .pointerHoverIcon(PointerIcon.Hand)
+                            ) {
+                                Text("Sign in with Google to Sync", maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Android Auto Live Sync Card
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = if (state.isSyncedToCar) {
@@ -146,7 +227,120 @@ fun SyncAndSettingsPane(
                 }
             }
 
-            // Optional API Keys (NLR Alternative Fuel Stations & Google Routes API drop-in slot)
+            // 3. About & Updates (Version Tracking + GitHub Release Checker)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(16.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "About & Updates",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME} · build ${BuildConfig.VERSION_CODE} · ${ApkUpdateDownloader.deviceAbiSummary()}",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.semantics { testTag = "about_version_text" }
+                    )
+
+                    val update = state.availableUpdate
+                    if (update != null && update.isUpdateAvailable) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(12.dp)
+                            ) {
+                                Text(
+                                    text = "Update Available: v${update.latestVersionName}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = update.releaseNotes.take(220),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = { onDownloadUpdateApk(update) },
+                                        enabled = !update.apkDownloadUrl.isNullOrBlank(),
+                                        modifier = Modifier.weight(1f).defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    ) {
+                                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Download APK", maxLines = 1, softWrap = false)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onOpenUpdateInGitHub(update) },
+                                        modifier = Modifier.weight(1f).defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    ) {
+                                        Text("Obtainium / GitHub", maxLines = 1, softWrap = false)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = githubRepoDraft,
+                        onValueChange = { githubRepoDraft = it },
+                        label = { Text("GitHub Repo (owner/repo)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp).trackTextInputFocus()
+                    )
+
+                    OutlinedTextField(
+                        value = githubTokenDraft,
+                        onValueChange = { githubTokenDraft = it },
+                        label = { Text("GitHub Token (optional, encrypted in DataStore)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp).trackTextInputFocus()
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp)) {
+                        FilledTonalButton(
+                            onClick = { onSaveGitHubConfig(githubRepoDraft, githubTokenDraft) },
+                            modifier = Modifier.weight(1f).defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        ) {
+                            Text("Save Repo", maxLines = 1, softWrap = false)
+                        }
+                        Button(
+                            onClick = onCheckForUpdates,
+                            enabled = !state.isCheckingUpdates,
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .semantics { testTag = "check_updates_button" }
+                        ) {
+                            Text(
+                                text = if (state.isCheckingUpdates) "Checking…" else "Check for Updates",
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 4. Optional Live Data Provider API Keys
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -162,7 +356,7 @@ fun SyncAndSettingsPane(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "Runs out of the box with OSRM + Open-Meteo + built-in corridor stations. Add a free NLR API key for live /nearby-route DCFC lookups.",
+                        text = "Defaults to free Photon geocoding, OSRM routing, Open-Meteo weather, and corridor stations. Drop in API keys anytime.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -172,25 +366,27 @@ fun SyncAndSettingsPane(
                         onValueChange = { nlrKeyDraft = it },
                         label = { Text("NLR Alt-Fuel Stations API Key (optional)") },
                         singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 480.dp)
-                            .trackTextInputFocus()
+                        modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp).trackTextInputFocus()
                     )
 
                     OutlinedTextField(
-                        value = googleKeyDraft,
-                        onValueChange = { googleKeyDraft = it },
+                        value = googleRoutesKeyDraft,
+                        onValueChange = { googleRoutesKeyDraft = it },
                         label = { Text("Google Routes API Key (optional drop-in)") },
                         singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 480.dp)
-                            .trackTextInputFocus()
+                        modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp).trackTextInputFocus()
+                    )
+
+                    OutlinedTextField(
+                        value = googlePlacesKeyDraft,
+                        onValueChange = { googlePlacesKeyDraft = it },
+                        label = { Text("Google Places API (New) Key (optional drop-in)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp).trackTextInputFocus()
                     )
 
                     Button(
-                        onClick = { onSaveApiKeys(nlrKeyDraft, googleKeyDraft) },
+                        onClick = { onSaveApiKeys(nlrKeyDraft, googleRoutesKeyDraft, googlePlacesKeyDraft) },
                         modifier = Modifier
                             .widthIn(max = 480.dp)
                             .minimumInteractiveComponentSize()
@@ -204,7 +400,7 @@ fun SyncAndSettingsPane(
                 }
             }
 
-            // Export, Print, Multi-Window & Keyboard Shortcuts
+            // 5. Trip History Backup, Print & Workspace
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -215,14 +411,13 @@ fun SyncAndSettingsPane(
                     modifier = Modifier.padding(16.dp)
                 ) {
                     Text(
-                        text = "Trip Export, Print & Workspace",
+                        text = "Trip History Backup, Print & Workspace",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedButton(
                             onClick = onExportJson,
-                            enabled = state.plannedTrip != null,
                             modifier = Modifier
                                 .weight(1f)
                                 .minimumInteractiveComponentSize()
@@ -231,7 +426,7 @@ fun SyncAndSettingsPane(
                         ) {
                             Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Export JSON", maxLines = 1, softWrap = false)
+                            Text("Export History", maxLines = 1, softWrap = false)
                         }
                         OutlinedButton(
                             onClick = onImportJson,
@@ -243,7 +438,7 @@ fun SyncAndSettingsPane(
                         ) {
                             Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Import JSON", maxLines = 1, softWrap = false)
+                            Text("Import History", maxLines = 1, softWrap = false)
                         }
                     }
 

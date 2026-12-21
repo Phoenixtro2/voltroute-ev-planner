@@ -1,0 +1,147 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following data structure
+// for the VoltRoute EV Trip Planner application:
+//
+// Collection: /users/{uid}/trips/{tripId}
+// Document ID: {tripId} (non-empty string, <= 128 chars, matches `id`)
+// Access: Strictly owner-only (`request.auth.uid == uid`).
+//         Parent `/users/{uid}` documents and all other paths are
+//         denied by default.
+// Fields (all required; no extraneous fields permitted):
+//   - id: string (required, immutable, non-empty, <= 128 chars, == tripId)
+//       Unique trip identifier matching the Firestore document ID.
+//   - originName: string (required, non-empty, <= 200 chars)
+//       Human-readable trip origin label/address.
+//   - destinationName: string (required, non-empty, <= 200 chars)
+//       Human-readable trip destination label/address.
+//   - vehicleId: string (required, non-empty, <= 128 chars)
+//       Identifier of the EV profile selected for this trip.
+//   - payloadJson: string (required, non-empty, <= 200000 UTF-8 bytes)
+//       Serialized trip plan, route legs, and charging stops JSON.
+//   - isPinned: bool (required)
+//       Whether the user pinned this trip in their trip list.
+//   - isDeleted: bool (required)
+//       Soft-delete tombstone flag for multi-device synchronization.
+//   - updatedAtEpochMs: int (required, > 0, <= 4102444800000, monotonic on update)
+//       Last modification timestamp in epoch milliseconds.
+//   - lastSyncedFromDevice: string (required, non-empty, <= 120 chars)
+//       Identifier/label of the device that last synced this trip.
+//   - appVersionCode: int (required, >= 1, <= 2147483647)
+//       Android versionCode of the client writing the trip document.
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request comes from an authenticated Firebase user.
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the target user namespace.
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    // Ensure all required fields exist in the resulting document.
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Disallow arbitrary extra fields outside the defined schema.
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Ensure specified immutable fields are not modified on update.
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate a non-empty, bounded-length string (checks bounds before trim).
+    function isNonEmptyString(val, maxLen) {
+      return val is string &&
+             val.size() > 0 &&
+             val.size() <= maxLen &&
+             val.trim().size() > 0;
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    // Full schema & constraint validator used on BOTH create and update.
+    function isValidTrip(data, tripId) {
+      let requiredFields = [
+        'id',
+        'originName',
+        'destinationName',
+        'vehicleId',
+        'payloadJson',
+        'isPinned',
+        'isDeleted',
+        'updatedAtEpochMs',
+        'lastSyncedFromDevice',
+        'appVersionCode'
+      ];
+
+      return hasOnlyAllowedFields(requiredFields) &&
+             hasRequiredFields(requiredFields) &&
+             isNonEmptyString(data.id, 128) &&
+             data.id == tripId &&
+             isNonEmptyString(data.originName, 200) &&
+             isNonEmptyString(data.destinationName, 200) &&
+             isNonEmptyString(data.vehicleId, 128) &&
+             data.payloadJson is string &&
+             data.payloadJson.size() > 0 &&
+             data.payloadJson.size() <= 200000 &&
+             data.payloadJson.toUtf8().size() <= 200000 &&
+             data.payloadJson.trim().size() > 0 &&
+             data.isPinned is bool &&
+             data.isDeleted is bool &&
+             data.updatedAtEpochMs is int &&
+             data.updatedAtEpochMs > 0 &&
+             data.updatedAtEpochMs <= 4102444800000 &&
+             isNonEmptyString(data.lastSyncedFromDevice, 120) &&
+             data.appVersionCode is int &&
+             data.appVersionCode >= 1 &&
+             data.appVersionCode <= 2147483647;
+    }
+
+    // Update-specific invariants: immutable ID and monotonic sync timestamp.
+    function isValidTripUpdate() {
+      return areImmutableFieldsUnchanged(['id']) &&
+             request.resource.data.updatedAtEpochMs >= resource.data.updatedAtEpochMs;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // User-owned EV trip documents: strictly scoped to /users/{uid}/trips/{tripId}.
+    match /users/{uid}/trips/{tripId} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) &&
+                       isValidTrip(request.resource.data, tripId);
+      allow update: if isOwner(uid) &&
+                       isValidTrip(request.resource.data, tripId) &&
+                       isValidTripUpdate();
+      allow delete: if isOwner(uid);
+    }
+
+    // Default deny: block all reads and writes to any other path.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

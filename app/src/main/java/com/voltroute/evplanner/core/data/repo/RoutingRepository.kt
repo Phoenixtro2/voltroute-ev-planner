@@ -4,6 +4,7 @@ import com.voltroute.evplanner.core.data.network.GeoMath
 import com.voltroute.evplanner.core.model.LatLngPoint
 import com.voltroute.evplanner.core.model.RouteSummary
 import com.voltroute.evplanner.core.model.RouteWaypointWeather
+import com.voltroute.evplanner.core.model.VerifiedLocation
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
@@ -30,6 +31,29 @@ interface RoutingRepository {
         fetchLiveWeather: Boolean = true,
         googleRoutesApiKey: String = ""
     ): RouteSummary
+
+    /**
+     * Routes directly between verified exact lat/lng coordinates without ever re-geocoding
+     * raw address strings that could drift to an unintended city.
+     */
+    suspend fun computeRouteVerified(
+        origin: VerifiedLocation,
+        destination: VerifiedLocation,
+        fetchLiveWeather: Boolean = true,
+        googleRoutesApiKey: String = ""
+    ): RouteSummary = computeRoute(
+        originQuery = origin.formattedAddress,
+        destinationQuery = destination.formattedAddress,
+        fetchLiveWeather = fetchLiveWeather,
+        googleRoutesApiKey = googleRoutesApiKey
+    ).copy(
+        originName = origin.shortCityState(),
+        destinationName = destination.shortCityState(),
+        origin = origin.toLatLng(),
+        destination = destination.toLatLng(),
+        verifiedOrigin = origin,
+        verifiedDestination = destination
+    )
 }
 
 @Serializable
@@ -83,18 +107,60 @@ class OsrmRoutingRepository(
     ): RouteSummary {
         val (originLabel, originPt) = geocode(originQuery)
         val (destLabel, destPt) = geocode(destinationQuery)
+        return computeBetweenPoints(
+            originLabel = originLabel,
+            originPt = originPt,
+            destLabel = destLabel,
+            destPt = destPt,
+            fetchLiveWeather = fetchLiveWeather,
+            googleRoutesApiKey = googleRoutesApiKey,
+            verifiedOrigin = null,
+            verifiedDestination = null
+        )
+    }
 
+    override suspend fun computeRouteVerified(
+        origin: VerifiedLocation,
+        destination: VerifiedLocation,
+        fetchLiveWeather: Boolean,
+        googleRoutesApiKey: String
+    ): RouteSummary {
+        return computeBetweenPoints(
+            originLabel = origin.shortCityState(),
+            originPt = origin.toLatLng(),
+            destLabel = destination.shortCityState(),
+            destPt = destination.toLatLng(),
+            fetchLiveWeather = fetchLiveWeather,
+            googleRoutesApiKey = googleRoutesApiKey,
+            verifiedOrigin = origin,
+            verifiedDestination = destination
+        )
+    }
+
+    private suspend fun computeBetweenPoints(
+        originLabel: String,
+        originPt: LatLngPoint,
+        destLabel: String,
+        destPt: LatLngPoint,
+        fetchLiveWeather: Boolean,
+        googleRoutesApiKey: String,
+        verifiedOrigin: VerifiedLocation?,
+        verifiedDestination: VerifiedLocation?
+    ): RouteSummary {
         // Optional drop-in slot for Google Routes API v2 if the user configures an API key
         if (googleRoutesApiKey.isNotBlank()) {
             val googleRoute = runCatching {
                 fetchGoogleRoute(originLabel, originPt, destLabel, destPt, googleRoutesApiKey)
             }.getOrNull()
             if (googleRoute != null) {
-                return enrichWithWeather(googleRoute, fetchLiveWeather)
+                return enrichWithWeather(
+                    googleRoute.copy(verifiedOrigin = verifiedOrigin, verifiedDestination = verifiedDestination),
+                    fetchLiveWeather
+                )
             }
         }
 
-        // Default keyless OSRM public router
+        // Default keyless OSRM public router using exact lat,lng coordinates
         val osrmRoute = runCatching {
             val url = "https://router.project-osrm.org/route/v1/driving/" +
                 "${originPt.lng},${originPt.lat};${destPt.lng},${destPt.lat}"
@@ -116,7 +182,9 @@ class OsrmRoutingRepository(
                     baseDriveDurationMinutes = (first.duration / 60.0).roundToInt().coerceAtLeast(10),
                     polyline = points,
                     elevationGainFeet = estimateBaselineElevationGain(originPt, destPt),
-                    providerName = "OSRM Live"
+                    providerName = "OSRM Live",
+                    verifiedOrigin = verifiedOrigin,
+                    verifiedDestination = verifiedDestination
                 )
             } else {
                 null
@@ -124,6 +192,7 @@ class OsrmRoutingRepository(
         }.getOrNull()
 
         val baseRoute = osrmRoute ?: buildOfflineFallbackRoute(originLabel, originPt, destLabel, destPt)
+            .copy(verifiedOrigin = verifiedOrigin, verifiedDestination = verifiedDestination)
         return enrichWithWeather(baseRoute, fetchLiveWeather)
     }
 
